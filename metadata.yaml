@@ -1,0 +1,12 @@
+name: astrbot_plugin_eternal_galaxy
+display_name: 永恒星河
+author: ChatGPT (OpenAI)
+repo: https://github.com/sun12312ada/astrbot_plugin_eternal_galaxy
+version: 1.2.0
+desc: 自动识别本机「我会牢牢记住你」的记忆库，只读收录到独立星图。管理员可搜索、回看历史并按日期浏览。
+description: 用可交互的三维星河浏览本机长期记忆。启用后自动保留独立副本，仅限面板管理员。
+astrbot_version: ">=4.27,<5"
+category: AI 增强
+tags:
+  - 记忆
+  - 可视化

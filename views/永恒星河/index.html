@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050713">
+<title>永恒星河</title>
+<link rel="stylesheet" href="galaxy.css">
+<script src="/api/plugin/page/bridge-sdk.js"></script>
+<script defer src="sky.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<canvas id="sky" aria-label="三维记忆银河，拖动旋转，滚轮缩放"></canvas>
+<header>
+ <button id="overview" title="拉远镜头，回到银河全景"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><g transform="rotate(-33 12 12)" stroke-width="1.05"><circle cx="12" cy="12" r="7.4"/><ellipse cx="12" cy="12" rx="13" ry="3.4"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="20" cy="9.4" r="1" fill="currentColor"/></g></svg>银河全景</button>
+ <div class="search glass"><svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="6.5"/><path d="M15 15L21 21"/></svg><input id="query" type="search" maxlength="120" placeholder="搜索记忆" aria-label="搜索记忆"><button id="results" aria-label="记忆列表" title="记忆列表"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></svg><span>列表</span></button></div>
+</header>
+<section id="stats">
+ <div class="heading"><em><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" stroke="none" d="M12 0C13.5 9.5 14.5 10.5 24 12C14.5 13.5 13.5 14.5 12 24C10.5 14.5 9.5 13.5 0 12C9.5 10.5 10.5 9.5 12 0Z"/></svg> Memory <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" stroke="none" d="M12 0C13.5 9.5 14.5 10.5 24 12C14.5 13.5 13.5 14.5 12 24C10.5 14.5 9.5 13.5 0 12C9.5 10.5 10.5 9.5 12 0Z"/></svg></em><h1>记忆星河</h1><small>永恒星河</small></div>
+ <div class="numbers"><span class="count" id="count">—</span> <span id="caption">正在连接记忆库</span></div>
+ <div class="modes glass" role="group" aria-label="记忆筛选"><button data-mode="all" class="on" aria-pressed="true">全部</button><button data-mode="bright" aria-pressed="false"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" stroke="none" d="M12 0C13.5 9.5 14.5 10.5 24 12C14.5 13.5 13.5 14.5 12 24C10.5 14.5 9.5 13.5 0 12C9.5 10.5 10.5 9.5 12 0Z"/></svg> 珍贵</button><button data-mode="old" aria-pressed="false">留存</button></div>
+ </section>
+ <button id="enter"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" stroke="none" d="M12 0C13.5 9.5 14.5 10.5 24 12C14.5 13.5 13.5 14.5 12 24C10.5 14.5 9.5 13.5 0 12C9.5 10.5 10.5 9.5 12 0Z"/></svg> <span id="enter-label">进入记忆星河</span> <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></button>
+ <label class="density"><span>星点密度</span>
+   <select id="density" aria-label="星点密度" title="放大可见更多星星，列表始终包含全部匹配的记忆">
+     <option value="airy">疏朗</option><option value="normal">适中</option><option value="full">全部显示</option>
+   </select>
+ </label>
+<div id="notice" role="status" hidden></div>
+<div id="tip" hidden></div>
+<aside class="glass" aria-labelledby="section" hidden><div class="row"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" stroke="none" d="M12 0C13.5 9.5 14.5 10.5 24 12C14.5 13.5 13.5 14.5 12 24C10.5 14.5 9.5 13.5 0 12C9.5 10.5 10.5 9.5 12 0Z"/></svg><small id="section">记忆详情</small><button id="close" aria-label="关闭"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><article tabindex="-1"></article></aside>
+<div class="lens glass"><button id="plus" aria-label="放大"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M5 12h14M12 5v14"/></svg></button><output>1.0×</output><button id="minus" aria-label="缩小"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M5 12h14"/></svg></button><hr><button id="reset" title="复位镜头" aria-label="复位镜头"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><circle cx="12" cy="12" r="7.3"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></svg></button></div>
+<footer>
+ <div class="indicator"><i></i><span id="status">正在连接</span></div>
+ <div class="track glass"><button id="rotate" aria-label="暂停自转"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M9 6v12m6-12v12"/></svg><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path fill="currentColor" d="M8 6l10 6-10 6z"/></svg></button><div class="ruler"><div id="months"></div><input id="date" type="range" min="0" value="0" max="0" aria-label="显示至指定日期"></div><span id="until">至今</span></div>
+ <div id="help">拖动旋转 · 右键平移 · 点击聚焦</div>
+</footer>
+<button id="zen" class="glass" title="切换沉浸模式" aria-label="切换沉浸模式"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></svg><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.55"><path d="M8 4v5H3m18 0h-5V4m0 16v-5h5M3 15h5v5"/></svg></button>
+</body></html>
