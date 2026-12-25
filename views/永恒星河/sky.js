@@ -139,8 +139,33 @@ const sky = (() => {
   let pitch=0,spin=-.8,follow,paused=reduced,flight,home;
   let aimX=0,aimY=0;
   const position=()=>({zoom,spin,pitch,offsetX,offsetY});
+  // Share the projection with zoom so the cursor stays anchored during easing.
+  function distanceMix(z){
+    const f=clamp((.88-z)/.54,0,1);
+    return f*f*(3-2*f);
+  }
+  const unitFor=z=>scale*z**.72*(1.001+.111*distanceMix(z));
+  const centerY=z=>h*((h>w*1.26?.562:.496)-(h>w*1.26?.062:.002)*distanceMix(z));
+  let pointer=null,vx=0,vy=0,coasting=false;
+  function stopMotion(){vx=vy=0;coasting=false}
+  function clearHover(){
+    pointer=null;
+    if(hover){hover=null;sky.onHover(null);dirty=true}
+    canvas.style.cursor=touches.size?"grabbing":"grab";
+  }
+  function rotate(dx,dy){
+    const base=.822-.39*distanceMix(zoom);
+    spin+=dx;
+    pitch=clamp(pitch+dy,-1.55-base,1.55-base);
+  }
+  function glide(dt){
+    const decay=Math.exp(-dt/130);
+    rotate(vx*130*(1-decay),vy*130*(1-decay));
+    vx*=decay;vy*=decay;
+    if(Math.abs(vx)+Math.abs(vy)<.000025)stopMotion();
+  }
   function travel(to,duration){
-    hover=null;sky.onHover(null);
+    stopMotion();clearHover();
     lastAction=performance.now();
     flight={from:position(),to,start:lastAction,duration:reduced?0:duration};
     goal=to.zoom;aimX=to.offsetX;aimY=to.offsetY;dirty=true;
@@ -150,10 +175,16 @@ const sky = (() => {
   }
   function updateCamera(now,dt){
     if(!flight){
-      const mix=reduced?1:1-Math.exp(-dt/135);
-      zoom+=(goal-zoom)*mix;
-      offsetX+=(aimX-offsetX)*mix;offsetY+=(aimY-offsetY)*mix;
-      if(Math.abs(offsetX-aimX)+Math.abs(offsetY-aimY)>.05)dirty=true;
+      if(coasting)glide(dt);
+      if(zoom!==goal||offsetX!==aimX||offsetY!==aimY){
+        const prev=zoom, mix=reduced?1:1-Math.exp(-dt/95);
+        zoom=Math.abs(goal-prev)<.0001?goal:prev+(goal-prev)*mix;
+        const k=goal===prev?mix:(unitFor(zoom)-unitFor(prev))/(unitFor(goal)-unitFor(prev));
+        offsetX+=(aimX-offsetX)*k;
+        offsetY+=(centerY(goal)+aimY-centerY(prev)-offsetY)*k+centerY(prev)-centerY(zoom);
+        if(zoom===goal){offsetX=aimX;offsetY=aimY}
+        else dirty=true;
+      }
       return 1;
     }
     const {from,to,start,duration}=flight;
@@ -462,19 +493,22 @@ const sky = (() => {
   })();
   function paint(now) {
     requestAnimationFrame(paint);
-    if(document.hidden || now-last<30 || (paused&&!dirty&&Math.abs(zoom-goal)<.001))return;
+    const moving=flight||coasting||touches.size||zoom!==goal;
+    if(document.hidden||(!moving&&!pointer&&(paused?!dirty:now-last<30)))return;
     const dt=Math.min(60,now-last);last=now;dirty=false;
-    if(!paused&&!touches.size&&!hover&&!follow&&!flight&&now-lastAction>2700)spin+=dt*.000010;
+    if(!paused&&!moving&&!hover&&!pointer&&!follow){
+      spin+=dt*.000010*clamp((now-lastAction-2700)/850,0,1);
+    }
     const progress=updateCamera(now,dt);
     const label=zoom.toFixed(1)+"×";
     if($("output").textContent!==label)$("output").textContent=label;
-    const f=clamp((.88-zoom)/.54,0,1),far=f*f*(3-2*f);
+    const far=distanceMix(zoom);
     document.body.classList.toggle("distant",zoom<.62);
     const roll=(h>w*1.26?-1.18:h<560?-.121:-.114)*(1-far)+.445*far;
     const tilt=clamp(pitch+.822-.39*far,-1.55,1.55);
     const cs=Math.cos(spin),ss=Math.sin(spin),cp=Math.cos(tilt),sp=Math.sin(tilt);
-    const cr=Math.cos(roll),sr=Math.sin(roll),unit=scale*zoom**.72*(1.001+.111*far);
-    let cx=w*.5+offsetX,cy=h*((h>w*1.26?.562:.496)-(h>w*1.26?.062:.002)*far)+offsetY;
+    const cr=Math.cos(roll),sr=Math.sin(roll),unit=unitFor(zoom);
+    let cx=w*.5+offsetX,cy=centerY(zoom)+offsetY;
     function project(p) {
       const x=p.x*cs-p.z*ss,z=p.x*ss+p.z*cs;
       const y=p.y*cp+z*sp,depth=5.8/(5.8-z*cp+p.y*sp);
@@ -520,6 +554,7 @@ const sky = (() => {
     }
     for(const p of stars)project(p);
     separate(now,dt);
+    if(pointer&&!moving)updateHover();
 
     for(const p of stars) {
       if(!p.opacity)continue;
@@ -555,29 +590,40 @@ const sky = (() => {
     ctx.globalAlpha=1;
   }
   function hit(x,y){
-    let best=null,d=13;
+    let best=null,d=13*13;
     for(const p of stars){
       if(!(p.opacity>.5))continue;
-      const distance=Math.hypot(x-p.sx,y-p.sy);
+      const distance=(x-p.sx)**2+(y-p.sy)**2;
       if(distance<d){best=p;d=distance}
     }
     return best;
   }
+  const atCore=(x,y)=>zoom<.62&&Math.hypot(x-w*.5-offsetX,y-centerY(zoom)-offsetY)<scale*.37;
+  function updateHover(){
+    const {x,y}=pointer;
+    pointer=null;
+    if(document.body.classList.contains("zen")){clearHover();return}
+    const enter=atCore(x,y);
+    hover=enter?null:hit(x,y);
+    canvas.style.cursor=enter||hover?"pointer":"grab";
+    sky.onHover(hover,x,y);
+  }
   function magnify(factor,x=w/2,y=h/2){
+    stopMotion();clearHover();
     if(flight)interrupt();
     const next=clamp(goal*factor,.34,14);
     if(follow&&next<1.1)interrupt();
     if(!follow){
-      const shift=1-(next/goal)**.72;
-      aimX+=(x-w*.5-aimX)*shift;
-      aimY+=(y-h*(h>w*1.26?.562:.496)-aimY)*shift;
-      if(next<.8){
-        const centering=clamp((next-.34)/.46,0,1);
-        aimX*=centering;aimY*=centering;
+      const ratio=unitFor(next)/unitFor(goal);
+      aimX=x-w*.5-(x-w*.5-aimX)*ratio;
+      aimY=y-centerY(next)-(y-centerY(goal)-aimY)*ratio;
+      // Return to the overview without compounding the pull on fine trackpads.
+      if(next<goal&&next<.8){
+        const pull=(next-.34)/(Math.min(.8,goal)-.34);
+        aimX*=pull;aimY*=pull;
       }
     }
     goal=next;dirty=true;lastAction=performance.now();
-    hover=null;sky.onHover(null);
   }
   function reset(target=1){
     home=follow=selected=null;sky.onSelect(null);
@@ -585,41 +631,70 @@ const sky = (() => {
     travel({zoom:target,spin:angle,pitch:0,offsetX:0,offsetY:0},
            target===.34||zoom<.62?1550:950);
   }
-  canvas.onwheel=e=>{e.preventDefault();magnify(Math.exp(-clamp(e.deltaY,-200,200)*.0018),e.clientX,e.clientY)};
+  canvas.onwheel=e=>{
+    e.preventDefault();
+    if(touches.size||!e.deltaY)return;
+    const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?h:1);
+    magnify(Math.exp(-clamp(pixels,-220,220)*.0018),e.clientX,e.clientY);
+  };
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
-    canvas.setPointerCapture(e.pointerId);touches.set(e.pointerId,[e.clientX,e.clientY]);
-    drag=touches.size>1;hover=null;sky.onHover(null);canvas.style.cursor="grabbing";
+    if(e.button!==0&&e.button!==2)return;
+    canvas.setPointerCapture(e.pointerId);
+    touches.set(e.pointerId,{x:e.clientX,y:e.clientY,time:e.timeStamp});
+    drag=touches.size>1;
+    stopMotion();clearHover();lastAction=performance.now();
   };
   canvas.onpointermove=e=>{
     const x=e.clientX,y=e.clientY,prev=touches.get(e.pointerId);
     if(!prev){
-      if(flight||document.body.classList.contains("zen"))return;
-      const enter=zoom<.62&&Math.hypot(x-w*.5-offsetX,y-h*.5-offsetY)<scale*.37;
-      hover=enter?null:hit(x,y);dirty=true;canvas.style.cursor=enter||hover?"pointer":"grab";
-      sky.onHover(hover,x,y);return;
+      if(!touches.size&&!flight&&e.pointerType!=="touch")pointer={x,y};
+      return;
     }
-    const dx=x-prev[0],dy=y-prev[1];
-    if(!drag&&Math.hypot(dx,dy)<3)return;
-    if(flight||follow)interrupt();
+    const dx=x-prev.x,dy=y-prev.y;
+    if(!drag&&dx*dx+dy*dy<16)return;
+    if(!drag||flight||follow)interrupt();
     drag=true;dirty=true;lastAction=performance.now();
     if(touches.size===2){
       const b=[...touches.values()].find(v=>v!==prev);
-      magnify(Math.hypot(x-b[0],y-b[1])/Math.max(1,Math.hypot(prev[0]-b[0],prev[1]-b[1])),(x+b[0])/2,(y+b[1])/2);
+      const distance=Math.max(1,Math.hypot(prev.x-b.x,prev.y-b.y));
+      magnify(Math.hypot(x-b.x,y-b.y)/distance,(prev.x+b.x)/2,(prev.y+b.y)/2);
+      aimX+=dx/2;aimY+=dy/2;
     }else if(e.buttons===2||e.shiftKey){
-      aimX=offsetX+=dx;aimY=offsetY+=dy;
-    }else{spin+=dx*.005;pitch=clamp(pitch+dy*.005,-1.55,1.55)}
-    touches.set(e.pointerId,[x,y]);
+      stopMotion();aimX=offsetX+=dx;aimY=offsetY+=dy;
+    }else if(touches.size===1){
+      const speed=clamp(2.15/scale,.0032,.007)/Math.max(1,zoom)**.65;
+      rotate(dx*speed,dy*speed);
+      // Smooth the release velocity independently of the mouse polling rate.
+      const dt=Math.max(1,e.timeStamp-prev.time),k=1-Math.exp(-dt/42);
+      vx+=(dx*speed/dt-vx)*k;vy+=(dy*speed/dt-vy)*k;
+    }
+    touches.set(e.pointerId,{x,y,time:e.timeStamp});
   };
   canvas.onpointerup=e=>{
-    touches.delete(e.pointerId);canvas.style.cursor="grab";
-    if(!drag&&e.button===0&&!(flight&&follow&&performance.now()-flight.start<300)){
-      if(zoom<.62&&Math.hypot(e.clientX-w*.5-offsetX,e.clientY-h*.5-offsetY)<scale*.37)reset();
+    const prev=touches.get(e.pointerId);
+    if(!prev)return;
+    touches.delete(e.pointerId);
+    if(touches.size){stopMotion();return}
+    canvas.style.cursor="grab";lastAction=performance.now();
+    if(drag){
+      const speed=Math.hypot(vx,vy);
+      if(speed>.00012&&!paused&&!reduced&&e.timeStamp-prev.time<90){
+        const limit=Math.min(1,.0026/speed)*Math.exp(-Math.max(0,e.timeStamp-prev.time-16)/38);
+        vx*=limit;vy*=limit;coasting=true;
+      }else stopMotion();
+    }else if(e.button===0&&!(flight&&follow&&performance.now()-flight.start<300)){
+      if(atCore(e.clientX,e.clientY))reset();
       else sky.onSelect(hit(e.clientX,e.clientY));
     }
   };
-  canvas.onpointercancel=e=>touches.delete(e.pointerId);
-  canvas.onpointerleave=()=>{hover=null;sky.onHover(null);dirty=true};
+  function cancelGesture(e){
+    if(e.pointerId!=null&&!touches.has(e.pointerId))return;
+    touches.clear();drag=false;stopMotion();clearHover();
+  }
+  canvas.onpointercancel=canvas.onlostpointercapture=cancelGesture;
+  canvas.onpointerleave=clearHover;
+  window.addEventListener("blur",cancelGesture);
   canvas.ondblclick=()=>{
     if(follow)travel({...position(),zoom:Math.min(14,goal*1.4)},710);
   };
@@ -628,7 +703,7 @@ const sky = (() => {
   $("#enter").onclick=()=>reset();
   $("#overview").onclick=()=>reset(.34);
   function setPause(val) {
-    paused=val;dirty=true;$("#rotate").classList.toggle("paused",paused);
+    stopMotion();paused=val;dirty=true;$("#rotate").classList.toggle("paused",paused);
     $("#rotate").setAttribute("aria-label",paused?"恢复自转":"暂停自转");
   }
   $("#rotate").onclick=()=>setPause(!paused);
@@ -660,7 +735,7 @@ const sky = (() => {
           arrival:!reduced&&newIds?.has(row.id)?performance.now():0};
       }).sort((a,b)=>b.rank-a.rank);
       if(follow)follow=stars.find(s=>s.id===follow.id);
-      hover=null;sky.onHover(null);dirty=true;
+      clearHover();dirty=true;
     }
   };
 })();
