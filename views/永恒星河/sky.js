@@ -135,8 +135,21 @@ const sky = (() => {
   }
   const bg=document.createElement("canvas");
   let w,h,scale,ratio,stars=[],selected,hover,zoom=1,goal=1,offsetX=0,offsetY=0;
-  const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let pitch=0,spin=-.8,follow,paused=reduced,flight,home;
+  const motion=matchMedia("(prefers-reduced-motion: reduce)");
+  let reduced=motion.matches,paused=reduced;
+  const reducedOverride="eternal-galaxy.allow-rotation";
+  try{if(reduced&&localStorage.getItem(reducedOverride)==="yes")paused=false}catch{}
+  let pitch=0,spin=-.8,follow,flight,home;
+  // The disk turns independently of camera flights. Never interpolate its phase back to zero.
+  let orbit=0,rate=0,hoverUntil=0,firstView=true,lightTime=0,rush=0;
+  const approach=(x,to,dt,ms)=>to+(x-to)*Math.exp(-dt/ms);
+  function advanceOrbit(now,dt){
+    if(hover&&!paused&&now>=hoverUntil)clearHover();
+    if(paused||touches.size||coasting||follow||hover){rate=0;return}
+    const speed=(.000032+.000035*distanceMix(zoom))/Math.max(1,zoom)**.86;
+    rate=approach(rate,speed,dt,340);
+    orbit+=dt*rate;
+  }
   let aimX=0,aimY=0;
   const position=()=>({zoom,spin,pitch,offsetX,offsetY});
   // Share the projection with zoom so the cursor stays anchored during easing.
@@ -167,19 +180,20 @@ const sky = (() => {
   function travel(to,duration){
     stopMotion();clearHover();
     lastAction=performance.now();
-    flight={from:position(),to,start:lastAction,duration:reduced?0:duration};
+    flight={from:position(),to,start:lastAction,elapsed:0,duration:reduced?0:duration};
     goal=to.zoom;aimX=to.offsetX;aimY=to.offsetY;dirty=true;
   }
   function interrupt(){
     flight=follow=null;aimX=offsetX;aimY=offsetY;goal=zoom;
   }
-  function updateCamera(now,dt){
+  function updateCamera(dt){
     if(!flight){
       if(coasting)glide(dt);
       if(zoom!==goal||offsetX!==aimX||offsetY!==aimY){
         const prev=zoom, mix=reduced?1:1-Math.exp(-dt/95);
         zoom=Math.abs(goal-prev)<.0001?goal:prev+(goal-prev)*mix;
-        const k=goal===prev?mix:(unitFor(zoom)-unitFor(prev))/(unitFor(goal)-unitFor(prev));
+        const span=unitFor(goal)-unitFor(prev);
+        const k=Math.abs(span)<1e-8?mix:(unitFor(zoom)-unitFor(prev))/span;
         offsetX+=(aimX-offsetX)*k;
         offsetY+=(centerY(goal)+aimY-centerY(prev)-offsetY)*k+centerY(prev)-centerY(zoom);
         if(zoom===goal){offsetX=aimX;offsetY=aimY}
@@ -187,14 +201,21 @@ const sky = (() => {
       }
       return 1;
     }
-    const {from,to,start,duration}=flight;
-    const t=duration?clamp((now-start)/duration,0,1):1;
+    const {from,to,duration}=flight;
+    // Count only visible frames; a background tab must not skip the entire flight.
+    flight.elapsed+=dt;
+    const t=duration?clamp(flight.elapsed/duration,0,1):1;
+    if(t===1){
+      ({zoom,spin,pitch,offsetX,offsetY}=to);
+      flight=null;
+      return 1;
+    }
     const k=t*t*t*(10+t*(-15+6*t));
     const blend=(a,b)=>a+(b-a)*k;
     zoom=Math.exp(blend(Math.log(from.zoom),Math.log(to.zoom)));
     spin=blend(from.spin,to.spin);pitch=blend(from.pitch,to.pitch);
     offsetX=blend(from.offsetX,to.offsetX);offsetY=blend(from.offsetY,to.offsetY);
-    if(t===1)flight=null;else dirty=true;
+    dirty=true;
     return k;
   }
   let last=0,dirty=true,drag=false,lastAction=0;
@@ -245,6 +266,8 @@ const sky = (() => {
     }
   }
   function resize() {
+    // The AstrBot iframe can start at zero size before its tab becomes visible.
+    if(!innerWidth||!innerHeight){w=h=0;return}
     w=innerWidth;h=innerHeight;ratio=Math.min(devicePixelRatio||1,2);
     canvas.width=w*ratio;canvas.height=h*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);
     scale=Math.min(w*.419,h*.623);
@@ -445,9 +468,9 @@ const sky = (() => {
     function paint(far,time){
       if(far<=.001)lastFrame=elapsed=0;
       const portrait=h>w*1.26;
-      const dx=.091*Math.sin(spin+.8)+.042*Math.tanh(offsetX/w);
+      const dx=.091*Math.sin(spin+.8+orbit*.18)+.042*Math.tanh(offsetX/w);
       const dy=-.103*Math.sin(pitch)+.048*Math.tanh(offsetY/h);
-      const t=paused||reduced?0:time/1000;
+      const t=lightTime/1000;
       // All layers are overscanned so panning never exposes a texture edge.
       const gasAlpha=far+.415*(1-far)/Math.max(zoom,1);
       if(ready!==null){
@@ -493,20 +516,24 @@ const sky = (() => {
   })();
   function paint(now) {
     requestAnimationFrame(paint);
-    const moving=flight||coasting||touches.size||zoom!==goal;
-    if(document.hidden||(!moving&&!pointer&&(paused?!dirty:now-last<30)))return;
-    const dt=Math.min(60,now-last);last=now;dirty=false;
-    if(!paused&&!moving&&!hover&&!pointer&&!follow){
-      spin+=dt*.000010*clamp((now-lastAction-2700)/850,0,1);
-    }
-    const progress=updateCamera(now,dt);
+    if(document.hidden||!w||!h)return;
+    const moving=flight||coasting||touches.size||zoom!==goal||aimX!==offsetX||aimY!==offsetY;
+    if(!moving&&!pointer&&!dirty&&(paused||now-last<24))return;
+    const dt=last?clamp(now-last,0,85):16;last=now;dirty=false;
+    const prevZoom=zoom;
+    const progress=updateCamera(dt);
+    advanceOrbit(now,dt);
+    if(!paused&&!reduced)lightTime+=dt;
+    // A short halo follows actual zoom velocity, including a reversed or interrupted flight.
+    const speed=clamp(Math.abs(Math.log(zoom/prevZoom))*800/Math.max(1,dt),0,1);
+    rush=paused||reduced?0:approach(rush,speed,dt,speed>rush?120:260);
     const label=zoom.toFixed(1)+"×";
     if($("output").textContent!==label)$("output").textContent=label;
     const far=distanceMix(zoom);
-    document.body.classList.toggle("distant",zoom<.62);
+    if(zoom<.59||zoom>.65)document.body.classList.toggle("distant",zoom<.62);
     const roll=(h>w*1.26?-1.18:h<560?-.121:-.114)*(1-far)+.445*far;
     const tilt=clamp(pitch+.822-.39*far,-1.55,1.55);
-    const cs=Math.cos(spin),ss=Math.sin(spin),cp=Math.cos(tilt),sp=Math.sin(tilt);
+    const cs=Math.cos(spin+orbit),ss=Math.sin(spin+orbit),cp=Math.cos(tilt),sp=Math.sin(tilt);
     const cr=Math.cos(roll),sr=Math.sin(roll),unit=unitFor(zoom);
     let cx=w*.5+offsetX,cy=centerY(zoom)+offsetY;
     function project(p) {
@@ -528,7 +555,8 @@ const sky = (() => {
     ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";ctx.drawImage(bg,0,0,w,h);
     ctx.globalCompositeOperation="lighter";
     deepSpace.paint(far,now);
-    skyfield(cs,ss,cp,sp,cr,sr,far);
+    const skyAngle=spin+orbit*.18;
+    skyfield(Math.cos(skyAngle),Math.sin(skyAngle),cp,sp,cr,sr,far);
     if(stars.length){
       const aura=Math.min(unit,scale*1.35),falloff=clamp(1.9-zoom*.9,0,1);
       // Orient the diffuse light along the projected disk, even edge-on.
@@ -548,6 +576,10 @@ const sky = (() => {
         glow(clouds[tone],p.sx,p.sy,r,(p.radius<.29?.003:.006)/(1+zoom*.35));
       }
       paintDust(cx,cy,unit,cs,ss,cp,sp,cr,sr,far);
+      if(rush>.005){
+        glow(clouds[1],cx,cy,aura*.78,.115*rush*falloff);
+        glow(clouds[3],cx,cy,aura*.28,.18*rush*falloff);
+      }
       glow(clouds[3],cx,cy,aura*.067,.55*falloff);
       glow(clouds[1],cx,cy,aura*.245,.204*falloff+.25*far);
       glow(clouds[3],cx,cy,aura*.107,.44*far);
@@ -561,10 +593,10 @@ const sky = (() => {
       const x=p.sx,y=p.sy;
       if(x< -60||y< -60||x>w+60||y>h+60)continue;
       const high=p.weight>=.8,active=p.state==="active",focus=p.id===selected||hover===p;
-      const twinkle=paused||reduced?1:.91+.09*Math.sin(now*.0014+p.phase);
+      const twinkle=reduced?1:.91+.09*Math.sin(lightTime*.0014+p.phase);
       const sparkle=(.5+.5*Math.cos(p.phase*3.0))**6;
       const k=Math.pow(p.weight,3),size=(4.84+4.23*k+3.22*sparkle)*p.depth*Math.pow(zoom,.31)*(focus?1.48:1)*clamp(scale/540,.455,1);
-      const alpha=p.opacity*(focus?1:twinkle*(active?.38+.54*p.weight:.33)*(1-.73*far)*((high?.592:.421)+.4*sparkle+.065*Math.sin(p.phase)));
+      const alpha=p.opacity*(focus?1:twinkle*(active?.38+.54*p.weight:.33)*(1-.66*far)*((high?.592:.421)+.4*sparkle+.065*Math.sin(p.phase)));
       const tone=high?(p.phase>2.15?2:3):p.phase<2.42?4:p.phase<4.64?1:0;
       glow(lights[tone],x,y,size,alpha);
       if(high&&active)glow(clouds[tone],x,y,size*1.47,alpha*.186);
@@ -577,7 +609,9 @@ const sky = (() => {
         ctx.fillRect(x-.38,y-size*.48,.76,size*.96);ctx.fillRect(x-size*.35,y-.38,size*.70,.76);
       }
       if(focus){
-        const r=Math.max(13,size*.9)+(p.id===selected?5:0);
+        const settling=follow===p?1-progress:0;
+        const r=Math.max(13,size*.9)+(p.id===selected?5:0)+settling*9;
+        if(settling>0)glow(clouds[tone],x,y,r*4,.16*Math.sin(progress*Math.PI));
         glow(clouds[tone],x,y,r*2.4,.19);ring(x,y,r,.72);ring(x,y,r+5,.21);
         ctx.fillStyle="#ffe4bb";ctx.globalAlpha=.9;
         for(const s of [-1,1]){ctx.fillRect(x+s*(r+2)-3,y-.5,6,1);ctx.fillRect(x-.5,y+s*(r+2)-3,1,6)}
@@ -598,13 +632,14 @@ const sky = (() => {
     }
     return best;
   }
-  const atCore=(x,y)=>zoom<.62&&Math.hypot(x-w*.5-offsetX,y-centerY(zoom)-offsetY)<scale*.37;
+  const atCore=(x,y)=>document.body.classList.contains("distant")&&Math.hypot(x-w*.5-offsetX,y-centerY(zoom)-offsetY)<scale*.37;
   function updateHover(){
     const {x,y}=pointer;
     pointer=null;
     if(document.body.classList.contains("zen")){clearHover();return}
     const enter=atCore(x,y);
     hover=enter?null:hit(x,y);
+    if(hover)hoverUntil=performance.now()+1650;
     canvas.style.cursor=enter||hover?"pointer":"grab";
     sky.onHover(hover,x,y);
   }
@@ -625,17 +660,19 @@ const sky = (() => {
     }
     goal=next;dirty=true;lastAction=performance.now();
   }
-  function reset(target=1){
+  function reset(target=1,restoreAngle=false){
     home=follow=selected=null;sky.onSelect(null);
-    const angle=-.8+tau*Math.round((spin+.8)/tau);
+    const angle=restoreAngle?-.8+tau*Math.round((spin+.8)/tau):spin;
     travel({zoom:target,spin:angle,pitch:0,offsetX:0,offsetY:0},
            target===.34||zoom<.62?1550:950);
   }
-  canvas.onwheel=e=>{
+  canvas.onwheel=$("#enter").onwheel=$("#overview").onwheel=e=>{
     e.preventDefault();
     if(touches.size||!e.deltaY)return;
     const pixels=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?h:1);
-    magnify(Math.exp(-clamp(pixels,-220,220)*.0018),e.clientX,e.clientY);
+    const factor=Math.exp(-clamp(pixels,-220,220)*.0018);
+    if(e.currentTarget===canvas)magnify(factor,e.clientX,e.clientY);
+    else magnify(factor);
   };
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onpointerdown=e=>{
@@ -699,17 +736,39 @@ const sky = (() => {
     if(follow)travel({...position(),zoom:Math.min(14,goal*1.4)},710);
   };
   $("#plus").onclick=()=>magnify(1.4);$("#minus").onclick=()=>magnify(1/1.4);
-  $("#reset").onclick=()=>reset();
+  $("#reset").onclick=()=>reset(1,true);
   $("#enter").onclick=()=>reset();
   $("#overview").onclick=()=>reset(.34);
   function setPause(val) {
-    stopMotion();paused=val;dirty=true;$("#rotate").classList.toggle("paused",paused);
+    stopMotion();clearHover();rate=0;paused=val;dirty=true;$("#rotate").classList.toggle("paused",paused);
     $("#rotate").setAttribute("aria-label",paused?"恢复自转":"暂停自转");
+    $("#rotate").title=paused?"恢复自转":"暂停自转";
   }
-  $("#rotate").onclick=()=>setPause(!paused);
+  $("#rotate").onclick=()=>{
+    setPause(!paused);
+    try{
+      if(reduced&&!paused)localStorage.setItem(reducedOverride,"yes");
+      else localStorage.removeItem(reducedOverride);
+    }catch{}
+  };
+  motion.addEventListener("change",e=>{
+    reduced=e.matches;
+    if(reduced)setPause(true);
+    try{localStorage.removeItem(reducedOverride)}catch{}
+    dirty=true;
+  });
+  function resume(){
+    last=0;dirty=true;
+    if(w!==innerWidth||h!==innerHeight)resize();
+  }
+  window.addEventListener("pageshow",resume);
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){cancelGesture({});last=0}
+    else resume();
+  });
   setPause(paused);window.addEventListener("resize",resize);resize();requestAnimationFrame(paint);
   return {
-    reduced,onSelect(){},onHover(){},
+    get reduced(){return reduced},onSelect(){},onHover(){},
     select(id){
       selected=id;
       if(!id){
@@ -721,7 +780,7 @@ const sky = (() => {
     focus(p){
       const next=stars.find(s=>s.id===p.id);
       if(!next)return;
-      if(!home)home=position();
+      if(!home)home=flight?{...flight.to}:position();
       selected=p.id;follow=next;
       travel({...position(),zoom:Math.max(2.65,zoom)},zoom<.62?1400:930);
     },
@@ -736,6 +795,14 @@ const sky = (() => {
       }).sort((a,b)=>b.rank-a.rank);
       if(follow)follow=stars.find(s=>s.id===follow.id);
       clearHover();dirty=true;
+      if(firstView&&stars.length){
+        firstView=false;
+        if(!lastAction&&!paused&&!reduced&&!flight&&!touches.size){
+          const end=position();
+          zoom=.70;pitch=-.085;spin-=.095;
+          travel(end,1450);
+        }
+      }
     }
   };
 })();

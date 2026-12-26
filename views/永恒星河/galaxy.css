@@ -39,6 +39,15 @@ canvas{
   touch-action:none;cursor:grab;background:#03050f;
 }
 canvas:active{cursor:grabbing}
+@keyframes skyIn{from{opacity:0}to{opacity:1}}
+@keyframes controlsIn{from{opacity:0;translate:0 7px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+  #sky{animation:skyIn .72s ease-out}
+  .heading{animation:controlsIn .72s .12s var(--ease) backwards}
+  .numbers{animation:controlsIn .64s .22s var(--ease) backwards}
+  .modes{animation:controlsIn .60s .30s var(--ease) backwards}
+  .track{animation:controlsIn .62s .24s var(--ease) backwards}
+}
 button,input,select{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;transition:background .22s var(--ease),color .22s var(--ease),border-color .22s var(--ease),transform .22s var(--ease),box-shadow .22s var(--ease)}
 button:hover{color:#fff}
@@ -312,8 +321,11 @@ header,footer,#stats,.lens,.density,#enter,#overview,.search,#zen{
 body:not(.distant) #enter,.distant :is(#overview,#stats,.density),
 .zen :is(header,footer,#stats,.lens,#tip,.density,#enter),body.reading .lens{
  opacity:0;visibility:hidden;pointer-events:none}
-body:not(.distant) #enter{transform:translate(-50%,14px)}
-.distant #stats,.zen #stats{transform:translate(-50%,-16px)}
+body:not(.distant) #enter{transform:translate(-50%,14px) scale(.96)}
+.distant #stats,.zen #stats{transform:translate(-50%,-16px) scale(.97)}
+.distant #overview,.distant .density{transform:translateY(-9px)}
+body.distant:not(.zen) #enter{transition-delay:.1s,0s,.06s}
+body:not(.distant):not(.zen) #stats{transition-delay:.08s,0s,.03s}
 #zen svg+svg,.zen #zen svg:first-child,#rotate svg+svg,#rotate.paused svg:first-child{display:none}
 .zen #zen svg+svg,#rotate.paused svg+svg{display:block}
 .zen #zen{opacity:.34}
